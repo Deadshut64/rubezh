@@ -45,9 +45,9 @@ const terrain=[
 ];
 const palettes = [['#19343d','#47757a','#e8aa73'],['#182c40','#536981','#eba987'],['#1b3842','#578b87','#c4dac3'],['#332637','#775465','#f8a779'],['#263640','#566d84','#dd9b83'],['#192938','#45617e','#f3ac86']];
 const down = new Set(), buttonKeys = new Map(), pending = new Set();
-let aimAngle=null, queuedAim=null, moveAxis=0;
-function bindStick(button,horizontal,onChange,onRelease=()=>{}){
-  let pointer=null,originX=0;
+let aimAngle=null, queuedAim=null, moveAxis=0, moveUp=false, moveDuck=false;
+function bindStick(button,floating,onChange,onRelease=()=>{}){
+  let pointer=null,originX=0,originY=0;
   function reset(cancelled=true){
     pointer=null;
     button.classList.remove('is-active');
@@ -57,10 +57,10 @@ function bindStick(button,horizontal,onChange,onRelease=()=>{}){
   }
   function changeAim(event){
     const bounds=button.getBoundingClientRect();
-    const x=event.clientX-(horizontal?originX:bounds.left+bounds.width/2);
-    const y=horizontal?0:event.clientY-(bounds.top+bounds.height/2);
-    const distance=Math.hypot(x,y), radius=horizontal?30:bounds.width*.25;
-    const deadZone=horizontal?7:Math.max(7,bounds.width*.115);
+    const x=event.clientX-(floating?originX:bounds.left+bounds.width/2);
+    const y=event.clientY-(floating?originY:bounds.top+bounds.height/2);
+    const distance=Math.hypot(x,y), radius=floating?30:bounds.width*.25;
+    const deadZone=floating?7:Math.max(7,bounds.width*.115);
     const scale=distance>radius?radius/distance:1;
     button.style.setProperty('--stick-x',x*scale+'px');
     button.style.setProperty('--stick-y',y*scale+'px');
@@ -71,7 +71,7 @@ function bindStick(button,horizontal,onChange,onRelease=()=>{}){
     if(state!=='play'||pointer!==null||event.button!==0)return;
     event.preventDefault();
     pointer=event.pointerId;
-    originX=event.clientX;
+    originX=event.clientX;originY=event.clientY;
     button.setPointerCapture(pointer);
     changeAim(event);
   });
@@ -89,9 +89,13 @@ const resetAim=bindStick(el('aim-stick'),false,(x,y,distance,deadZone)=>{
   aimAngle=null;
   if(cancelled)queuedAim=null;
 });
-const resetMovement=bindStick(el('move-stick'),true,(x,y,distance,deadZone,radius)=>{
-  moveAxis=distance>=deadZone?Math.sign(x)*Math.min(1,distance/radius):0;
-},()=>{moveAxis=0;});
+const resetMovement=bindStick(el('move-stick'),true,(x,y,_distance,deadZone,radius)=>{
+  moveAxis=Math.abs(x)>=deadZone?Math.sign(x)*Math.min(1,Math.abs(x)/radius):0;
+  const up=y<=-(moveUp?9:16);
+  if(up&&!moveUp)enter('jump');
+  moveUp=up;
+  moveDuck=y>=(moveDuck?9:16);
+},()=>{moveAxis=0;moveUp=false;moveDuck=false;});
 const bindings = {KeyA:'left',KeyD:'right',KeyW:'jump',Space:'jump',KeyS:'duck',ArrowLeft:'shootLeft',ArrowRight:'shootRight',ArrowUp:'up',ArrowDown:'down',KeyF:'fire',KeyR:'reload',KeyQ:'swap'};
 let state='title', level=1, points=0, xp=0, kills=0, camera=0, time=0;
 let mods, equipped, player, enemies, platforms, floors, covers, shots, supplies, particles, width, gate, boss, gateReady, toast, toastTime;
@@ -100,9 +104,9 @@ let introElapsed=0,introPhase=0;
 let tutorialDone=false, lessonIndex=0, lessonTime=0;
 const lessons=[
   {desktop:'A / D — двигайся влево и вправо',touch:'Коснись нижнего левого угла и сдвинь палец для ходьбы'},
-  {desktop:'W или пробел — прыгай через разрывы',touch:'«Прыг.» справа — перепрыгивай разрывы'},
+  {desktop:'W или пробел — прыгай через разрывы',touch:'Сдвинь палец вверх слева или нажми «Прыг.» справа'},
   {desktop:'Стрелки — стреляй в четырёх направлениях',touch:'Джойстик рядом с прыжком управляет стрельбой'},
-  {desktop:'S — пригнись, когда оружие врага вспыхнет',touch:'↻ — перезарядка, ⇄ — смена оружия'}
+  {desktop:'S — пригнись, когда оружие врага вспыхнет',touch:'Сдвинь палец вниз в левой зоне, чтобы присесть'}
 ];
 function showLesson(){
   const show=state==='play'&&level===1&&!tutorialDone;
@@ -339,8 +343,8 @@ function title(){
 function controlsMenu(){
   const rows=[
     ['Движение','A / D','Коснись нижнего левого угла и сдвинь палец влево или вправо'],
-    ['Прыжок','W или пробел','Прыг. справа'],
-    ['Пригнуться под выстрелом','S','—'],
+    ['Прыжок','W или пробел','Сдвиг вверх в левой зоне или «Прыг.» справа'],
+    ['Пригнуться под выстрелом','S','Сдвиг вниз в левой зоне'],
     ['Огонь','Стрелки для выбора направления или F вперёд','Джойстик рядом с прыжком'],
     ['Перезарядка','R','↻'],
     ['Выбор оружия','Q или 1–5','⇄'],
@@ -611,9 +615,10 @@ function update(dt){
   const touchShot=aimAngle??queuedAim;queuedAim=null;
   const firing=['up','down','shootLeft','shootRight','fire'].find(k=>active(k)||pending.has(k));pending.clear();
   const axis=moveAxis||(Number(active('right'))-Number(active('left')));
-  const lessonActions=[axis!==0,jump,Boolean(firing)||touchShot!==null,active('duck')||wantReload||swap];
+  const duck=moveDuck||active('duck');
+  const lessonActions=[axis!==0,jump,Boolean(firing)||touchShot!==null,duck||wantReload||swap];
   nextLesson(dt,lessonActions[lessonIndex]);
-  crouch(player,active('duck'));
+  crouch(player,duck);
   if(axis)player.face=Math.sign(axis);
   player.vx=axis*236*(1+mods.boots*.1)*(player.duck?.45:1);
   move(player,dt,jump&&!player.duck?525:0);
